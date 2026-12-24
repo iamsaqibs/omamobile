@@ -35,6 +35,12 @@ confirmation, to finish the write ('mark PART') or put the old sectors back
 ('restore PART'), with the same checks. A copy with one sector old and one new
 is written first, so a valid copy is never touched while it is the only one.
 
+A phone that lives on slot A has SLOT_A_MARK instead (same six fields, a _a
+partition): the same checks and write, from a boot of slot A. Its storage guard
+keeps the LUN read-only, so the human runs `blockdev --setrw` on it for the run
+and `--setro` after, and the dry run works with it read-only; UFS_RW_LUNS, which
+would leave it writable at every boot, is not asked for. What "slot B" says above then means slot A.
+
 By hand, once per install of slot B's boot image, never from a service or at
 boot (AGENTS.md §1). The rollback for a corrupted GPT is the device's NOTES.
 """
@@ -193,8 +199,8 @@ def plan(prim_hdr, prim_ent, back_hdr, back_ent, part, ss, want):
     return i, attrs, ecrc, p["ecrc"], out
 
 
-def saved_dir(device, lun):
-    return os.path.join(os.path.expanduser("~/android/reference"), device, "mark-slot-b-" + lun)
+def saved_dir(device, slot, lun):
+    return os.path.join(os.path.expanduser("~/android/reference"), device, "mark-slot-%s-%s" % (slot, lun))
 
 
 def load(path, want, ss):
@@ -282,12 +288,13 @@ def main():
     if not os.path.isfile(conf):
         die("no " + conf)
     conf_vals = descriptor(conf)
-    f = conf_vals.get("SLOT_B_MARK", "").split()
-    if len(f) != 6 or not re.match(r"^sd[b-z]$", f[0]) or not re.match(r"^[a-z0-9_]+_b$", f[1]) or \
+    slot = "a" if "SLOT_A_MARK" in conf_vals else "b"
+    f = conf_vals.get("SLOT_%s_MARK" % slot.upper(), "").split()
+    if len(f) != 6 or not re.match(r"^sd[b-z]$", f[0]) or not re.match(r"^[a-z0-9_]+_%s$" % slot, f[1]) or \
             not all(x.isdigit() for x in f[2:]):
         die("device/%s has no CONTRIBUTING §3.1 entry (SLOT_B_MARK=\"LUN PART P_HDR P_ENT B_ENT B_HDR\")" % a.device)
     lun, part, want = f[0], f[1], [int(x) for x in f[2:]]
-    if lun not in conf_vals.get("UFS_RW_LUNS", "").split():
+    if slot == "b" and lun not in conf_vals.get("UFS_RW_LUNS", "").split():
         die("%s is not in device/%s's UFS_RW_LUNS; refusing" % (lun, a.device))
     compatible = conf_vals.get("COMPATIBLE", "")
     if not compatible:
@@ -300,16 +307,17 @@ def main():
         die("the phone is %r, not device/%s (%s); refusing" % (got, a.device, compatible))
 
     cmdline = ph.text("cat /proc/cmdline").split()
-    if "androidboot.slot_suffix=_b" not in cmdline:
-        die("the phone did not boot slot B (no androidboot.slot_suffix=_b): mark B only from a boot of B")
-    if ph.text("cat /sys/block/%s/ro" % lun) != "0":
+    if "androidboot.slot_suffix=_" + slot not in cmdline:
+        die("the phone did not boot slot {0} (no androidboot.slot_suffix=_{1}): mark {0} only from a boot of {0}"
+            .format(slot.upper(), slot))
+    if (a.write or slot == "b") and ph.text("cat /sys/block/%s/ro" % lun) != "0":
         die("%s is read-only (the storage guard has not left it writable); refusing" % lun)
     ss = int(ph.text("cat /sys/block/%s/queue/logical_block_size" % lun))
     sectors = int(ph.text("cat /sys/block/%s/size" % lun)) * 512 // ss
     if ss not in (512, 4096) or sectors - 1 != want[3]:
         die("%s: %d-byte sectors, last LBA %d; the §3.1 entry says last LBA %d" % (lun, ss, sectors - 1, want[3]))
     cur = {lba: ph.read(lba, 1, ss) for lba in want}
-    path = saved_dir(a.device, lun)
+    path = saved_dir(a.device, slot, lun)
     saved = load(path, want, ss)
     if saved and all(cur[x] in saved[x] for x in want) and \
             len({cur[x] == saved[x][1] for x in want}) == 2:
@@ -338,7 +346,7 @@ def main():
         print("%s is already marked successful; nothing to write" % part)
         return
     if not attrs >> ACTIVE & 1 or attrs >> UNBOOTABLE & 1:
-        die("%s is not active, or is unbootable: run fastboot --set-active=b first" % part)
+        die("%s is not active, or is unbootable: run fastboot --set-active=%s first" % (part, slot))
     new = attrs | 1 << SUCCESSFUL
     print("would set bit %d: 0x%016x (%s)" % (SUCCESSFUL, new, bits(new)))
     print("entry-array CRC 0x%08x -> 0x%08x; header CRCs recomputed" % (old_ecrc, ecrc))

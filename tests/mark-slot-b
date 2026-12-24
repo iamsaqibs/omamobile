@@ -297,4 +297,27 @@ printf 'CODENAME=probe\n' > "$t/repo/device/probe/device.conf"
 mark > "$t/out" 2>&1 && fail "runs without a §3.1 entry"
 grep -q "no CONTRIBUTING §3.1 entry" "$t/out" || fail "missing entry refused for the wrong reason"
 
-echo "ok - mark-slot-b: phone check, dry run, confirmation, checked sector files, bit 54 on boot_b in exactly LBA ${lbas// /,} in order, saved sectors, finish or restore after a cut at each sector, a valid copy after every write from each of the 14 mixed states, and its refusals"
+# A phone that lives on slot A: SLOT_A_MARK and no UFS_RW_LUNS, marked from a boot
+# of A. boot_a is entry 10, in the first entry sector.
+cp "$t/disk.orig" "$t/disk.img"; fresh
+alba="$a $((b - 1)) $((c - 1)) $d"
+printf 'CODENAME=probe\nCOMPATIBLE="acme,probe"\nSLOT_A_MARK="sde boot_a %s"\n' "$alba" > "$t/repo/device/probe/device.conf"
+mark > "$t/out" 2>&1 && fail "marks A from a boot of slot B"
+grep -q "did not boot slot A" "$t/out" || { cat "$t/out"; fail "a slot B boot refused for the wrong reason"; }
+echo "console=tty0 androidboot.slot_suffix=_a" > "$t/cmdline"
+# A's LUN stays read-only under its guard: the plan can be read, not written
+echo 1 > "$t/sys/block/sde/ro"; before=$(sum)
+mark > "$t/out" 2>&1 || { cat "$t/out"; fail "dry run of boot_a needs a writable LUN"; }
+echo "mark boot_a" | mark --write > "$t/out" 2>&1 && fail "writes boot_a on a read-only LUN"
+grep -q "sde is read-only" "$t/out" || { cat "$t/out"; fail "a read-only LUN refused for the wrong reason"; }
+[[ $(sum) == "$before" ]] || fail "the disk changed with its LUN read-only"
+echo 0 > "$t/sys/block/sde/ro"
+echo "mark boot_a" | mark --write > "$t/out" 2>&1 || { cat "$t/out"; fail "--write of boot_a fails"; }
+changed=$(cmp -l "$t/disk.orig" "$t/disk.img" | awk '{print int(($1 - 1) / 4096)}' | sort -nu | xargs)
+[[ $changed == "$alba" ]] || fail "marking boot_a changed sectors '$changed', not '$alba'"
+sfdisk --sector-size 4096 -d "$t/disk.img" > "$t/dump" 2>&1
+grep 'name="boot_a"' "$t/dump" | grep -c 'attrs="GUID:48,49,50,52,54"$' >/dev/null || { grep boot "$t/dump"; fail "boot_a is not marked"; }
+grep 'name="boot_b"' "$t/dump" | grep -c 'attrs="GUID:49,50,51,52,53"$' >/dev/null || fail "boot_b changed"
+[[ -d $t/home/android/reference/probe/mark-slot-a-sde ]] || fail "boot_a's sectors were not saved under its own name"
+
+echo "ok - mark-slot-b: boot_a from a slot A boot; phone check, dry run, confirmation, checked sector files, bit 54 on boot_b in exactly LBA ${lbas// /,} in order, saved sectors, finish or restore after a cut at each sector, a valid copy after every write from each of the 14 mixed states, and its refusals"
