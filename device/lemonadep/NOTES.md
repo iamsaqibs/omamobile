@@ -110,7 +110,23 @@ fastboot reboot
 
 Done on the tested phone on 2026-12-24, with the owner's consent: `fastboot flash boot_a boot.img`, no `vbmeta` write. To repeat it, build the image with `VENDOR_BOOT=STOCK/vendor_boot.img tools/lemonadep-boot` and no `CMDLINE_EXTRA` (`panic=10`; `INITRAMFS_USB_RECOVERY=no` is in `device.conf`).
 
-**The slot is not marked successful.** Flashing cleared the flag, nothing on the phone sets it, and `boot_b` is unbootable. Each boot uses one of `boot_a`'s tries (7 after `fastboot --set-active=a`), so after about six more boots without that command the bootloader is expected to give up on the slot. Run `fastboot --set-active=a` to refill. Marking the slot from Linux means writing the GPT on `sde`, which the guard keeps read-only: that write needs its own `CONTRIBUTING.md` §3.1 entry and the owner's yes, and has not been done.
+**The slot is not marked successful.** Flashing cleared the flag, nothing on the phone sets it, and `boot_b` is unbootable. Each boot uses one of `boot_a`'s tries (7 after `fastboot --set-active=a`); when they run out the bootloader is expected to give up on the slot, so until it is marked, run `fastboot --set-active=a` every few boots.
+
+**Marking it** writes four GPT sectors on `sde` (the `CONTRIBUTING.md` §3.1 entry). **It has not been run:** the bootloader (`abl_a`) is on `sde` too, and no unbrick package for the China LE2120 was confirmed, so the owner has to accept that a bad write may not be recoverable. Flags read from the phone before, on 2026-12-25: `boot_a` priority 3, active, retry 6, successful no, unbootable no; `boot_b` priority 2, not active, retry 5, successful yes, unbootable yes. The dry run plans one change, `boot_a`'s attributes `0x0037000000000000` to `0x0077000000000000`, with the CRCs.
+
+```sh
+# the phone running from boot_a; the storage guard keeps sde read-only
+tools/mark-slot-b --device lemonadep                  # the plan; writes nothing
+tools/phone-ssh blockdev --setrw /dev/sde
+tools/mark-slot-b --device lemonadep --write          # asks you to type: mark boot_a
+tools/mark-slot-b --device lemonadep                  # must say "already marked successful"
+tools/phone-ssh blockdev --setro /dev/sde
+tools/phone-ssh systemctl reboot
+```
+
+`fastboot --set-active=a` and flashing `boot_a` are both expected to clear the mark: run this again after either.
+
+**Rollback.** The tool saves the four old and new sectors on the computer before writing (`~/android/reference/lemonadep/mark-slot-a-sde/`); run again after an interrupted write, it finishes it or puts the old sectors back. That needs Linux still running, so **do not restart the phone after a failed write**. If the phone no longer starts but still reaches fastboot (Volume Up + Volume Down + Power), `fastboot flash boot_a STOCK/boot.img` is the way back to stock. If the table itself is damaged the bootloader may not load at all; what is left then is Qualcomm's emergency download mode with a package for this model, not confirmed to exist.
 
 ## Test suite
 
