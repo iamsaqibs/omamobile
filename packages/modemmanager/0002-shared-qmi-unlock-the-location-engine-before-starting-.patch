@@ -1,0 +1,59 @@
+From: Omamobile contributors
+Subject: [PATCH] shared-qmi: unlock the location engine before starting it
+
+Android keeps the LOC engine lock set in the modem while its location setting
+is off. The engine then answers LOC Start with GeneralError and reports
+session status 7 (engine locked). Set the lock to none, which only the
+registered master client may do, before starting. Applies on top of the
+master-client patch.
+---
+--- a/src/mm-shared-qmi.c	2026-12-25 01:03:56
++++ b/src/mm-shared-qmi.c	2026-12-25 01:03:56
+@@ -5709,6 +5709,38 @@
+                           (GAsyncReadyCallback) loc_start_ready,
+                           task);
+     qmi_message_loc_start_input_unref (input);
++}
++
++static void
++loc_set_engine_lock_ready (QmiClientLoc *client,
++                           GAsyncResult *res,
++                           GTask        *task)
++{
++    g_autoptr(QmiMessageLocSetEngineLockOutput) output = NULL;
++    g_autoptr(GError)                           error = NULL;
++
++    output = qmi_client_loc_set_engine_lock_finish (client, res, &error);
++    if (!output || !qmi_message_loc_set_engine_lock_output_get_result (output, &error))
++        mm_obj_dbg (g_task_get_source_object (task), "couldn't unlock the location engine: %s", error->message);
++    loc_send_start (client, task);
++}
++
++/* Android leaves the engine locked in the modem while its location setting is
++ * off, and only the master client may lift the lock. */
++static void
++loc_unlock_engine (QmiClientLoc *client,
++                   GTask        *task)
++{
++    g_autoptr(QmiMessageLocSetEngineLockInput) input = NULL;
++
++    input = qmi_message_loc_set_engine_lock_input_new ();
++    qmi_message_loc_set_engine_lock_input_set_lock_type (input, QMI_LOC_LOCK_TYPE_NONE, NULL);
++    qmi_client_loc_set_engine_lock (client,
++                                    input,
++                                    10,
++                                    NULL,
++                                    (GAsyncReadyCallback) loc_set_engine_lock_ready,
++                                    task);
+ }
+ 
+ static void
+@@ -5736,7 +5768,7 @@
+                         result[0] | (result[1] << 8), result[2] | (result[3] << 8));
+         qmi_message_unref (response);
+     }
+-    loc_send_start (client, task);
++    loc_unlock_engine (client, task);
+ }
+ 
+ static void

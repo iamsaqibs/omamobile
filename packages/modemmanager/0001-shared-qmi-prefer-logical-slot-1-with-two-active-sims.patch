@@ -1,0 +1,49 @@
+From: Omamobile
+Subject: [PATCH] shared-qmi: with two active SIM slots, make logical slot 1 primary
+
+On a dual-SIM dual-standby modem (seen on SM8350, OnePlus 9 Pro) both physical
+slots are active. load_sim_slots took the last active one as primary, while the
+SIM identifier is read through the primary GW provisioning session, on logical
+slot 1. The SIM swap check at enabling then compared the two cards, logged
+"SIM identifier has changed" and reprobed the modem, about every 27 seconds.
+
+---
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -3374,6 +3374,21 @@
+     }
+ 
+     ctx->sim_slots = g_ptr_array_new_full (physical_slots->len, (GDestroyNotify) sim_slot_free);
++
++    /* With two cards on standby both slots are active. Every later SIM read goes
++     * through the primary GW provisioning session, which is logical slot 1's, so
++     * that card has to be the primary one: taking the last active slot instead
++     * reads as a swapped SIM on each enable, and the modem is reprobed forever. */
++    for (i = 0; i < physical_slots->len; i++) {
++        QmiPhysicalSlotStatusSlot *slot_status;
++
++        slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
++        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++            (!ctx->active_slot_number || slot_status->logical_slot == 1)) {
++            ctx->active_logical_id = slot_status->logical_slot;
++            ctx->active_slot_number = i + 1;
++        }
++    }
+ 
+     for (i = 0; i < physical_slots->len; i++) {
+         QmiPhysicalSlotStatusSlot      *slot_status;
+@@ -3385,13 +3400,8 @@
+         g_autoptr(GError)               inner_error = NULL;
+         gboolean                        sim_active = FALSE;
+ 
+-        /* Store active slot info */
+         slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
+-        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
+-            sim_active = TRUE;
+-            ctx->active_logical_id = slot_status->logical_slot;
+-            ctx->active_slot_number = i + 1;
+-        }
++        sim_active = (ctx->active_slot_number == i + 1);
+ 
+         if (!slot_status->iccid->len) {
+             mm_obj_dbg (self, "not creating SIM object: no SIM in slot %u", i + 1);

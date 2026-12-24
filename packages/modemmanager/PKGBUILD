@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Arch's modemmanager 1.24.2-2 recipe, without the gtk-doc package, plus:
+#  - 0001: with two SIM cards the modem was reprobed about every 27 seconds
+#    (device/lemonadep/NOTES.md). Phones with one active slot behave as before.
+#  - 9317cbc4, 0edcb916 (upstream): two crashes on multiplexed QMI data links.
+#  - gps-loc-master.patch (GPL-2.0, fetched from LuCiLuna/oneplus9pro-arch at
+#    a pinned commit): SM8350 modems refuse to start GPS until a client
+#    registers as the LOC master.
+#  - 0002 (ours): the engine can also be left locked by Android; unlock it.
+# Drop each when Arch's ModemManager has it.
+
+pkgbase=modemmanager
+pkgname=(modemmanager libmm-glib)
+pkgver=1.24.2
+pkgrel=2.3
+pkgdesc='Mobile broadband modem management service'
+url='https://www.freedesktop.org/wiki/Software/ModemManager/'
+arch=(aarch64)
+license=(GPL-2.0-or-later LGPL-2.1-or-later)
+depends=(bash glib2 glibc hicolor-icon-theme libgcc libgudev libmbim libqmi
+         libqrtr-glib mobile-broadband-provider-info polkit ppp systemd-libs)
+makedepends=(bash-completion git glib2-devel gobject-introspection meson systemd vala)
+source=("git+https://gitlab.freedesktop.org/mobile-broadband/ModemManager.git#tag=$pkgver"
+        0001-shared-qmi-prefer-logical-slot-1-with-two-active-sims.patch
+        "gps-loc-master.patch::https://raw.githubusercontent.com/LuCiLuna/oneplus9pro-arch/8e85b99cb7753222c4c53a0bc6ed9380f64c9988/userspace/modemmanager/0001-shared-qmi-register-as-LOC-master-client-before-star.patch"
+        0002-shared-qmi-unlock-the-location-engine-before-starting-.patch)
+b2sums=('fbf202dc30af2201ba2a675183bdf8b12d0f8665e4a73454c7d7bca8cc7acf4ee93c42c291f9ddfa84c696b7c05a1b68e4211f7e75707aea0000f77bff6cc72b'
+        'c1a4c96e10c2b27593e5b67ace0eb94c0982c3cb6d9ae30e2704204c88035962434f8e60698868875217a2457319f0ef55a09557185add2a39e9805d5102ef88'
+        '41509699fb17c55c7f81b43cce6e4bfdf9e9bc5768b4948afbbc6f812211157006427e36900a8483e673a03f38a4ae69ca12f3800d97d944bae12c21eab70ed9'
+        'b3fcc1808fb393be7d3efbaaf639b6ecd4fd1423e31601d075893044cf7211bd105e7dde0bb998586f19b0da7a6c41cfc4d25da564dfa2726d553dbed911c54d')
+
+prepare() {
+  cd ModemManager
+  # Fibocom fix Arch carries
+  git cherry-pick -n 018e44084825ab294ad2b5d5b301d2b9e2577eb1
+  # netlink: use-after-free on transaction completion
+  git cherry-pick -n 9317cbc4
+  # base-manager: cleanup of multiplexed bearers
+  git cherry-pick -n 0edcb916
+  patch -Np1 < ../0001-shared-qmi-prefer-logical-slot-1-with-two-active-sims.patch
+  patch -Np1 < ../gps-loc-master.patch
+  patch -Np1 < ../0002-shared-qmi-unlock-the-location-engine-before-starting-.patch
+}
+
+build() {
+  arch-meson ModemManager build \
+    -D dbus_policy_dir=/usr/share/dbus-1/system.d \
+    -D dist_version="\"$pkgver-$pkgrel\"" \
+    -D gtk_doc=false \
+    -D polkit=permissive \
+    -D vapi=true
+  meson compile -C build
+}
+
+_pick() {
+  local p="$1" f d; shift
+  for f; do
+    d="$srcdir/$p/${f#$pkgdir/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$f")"
+  done
+}
+
+package_modemmanager() {
+  license=(GPL-2.0-or-later)
+  depends+=("libmm-glib=$pkgver-$pkgrel" libmm-glib.so libgudev-1.0.so
+            libg{lib,object,io,module}-2.0.so libmbim-glib.so libqmi-glib.so libsystemd.so)
+  optdepends=('usb_modeswitch: install if your modem shows up as a storage drive')
+
+  meson install -C build --destdir "$pkgdir"
+
+  cd "$pkgdir"
+  _pick libmm usr/include
+  _pick libmm usr/lib/girepository-1.0
+  _pick libmm usr/lib/libmm-glib.so*
+  _pick libmm usr/lib/pkgconfig
+  _pick libmm usr/share/gir-1.0
+  _pick libmm usr/share/vala
+}
+
+package_libmm-glib() {
+  pkgdesc='ModemManager library'
+  license=(LGPL-2.1-or-later)
+  depends=(glib2 libg{lib,object,io}-2.0.so glibc libgcc)
+  provides=(libmm-glib.so)
+
+  mv libmm/* "$pkgdir"
+}
