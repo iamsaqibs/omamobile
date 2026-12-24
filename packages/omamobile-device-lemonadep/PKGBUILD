@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-device-lemonadep
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the OnePlus 9 Pro (lemonadep): USB networking, Adreno userland, storage rules"
+arch=(aarch64)
+url="https://github.com/omamobile/omamobile"
+# usb-gadget-bind is GPL-2.0-only, the rest MIT
+license=(MIT GPL-2.0-only)
+# Adreno 660: Arch's Mesa and freedreno, not [omamobile]'s panfrost build
+depends=(bash systemd mesa vulkan-freedreno linux-firmware-qcom linux-firmware-atheros bluez)
+
+package() {
+  local lib="$pkgdir/usr/lib"
+  install -Dm644 "$startdir/20-usb-gadget.network" "$lib/systemd/network/20-usb-gadget.network"
+  install -Dm644 "$startdir/10-omamobile-usb.conf" "$lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+  install -Dm644 "$startdir/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
+  install -Dm644 "$startdir/sshd.sysusers" "$lib/sysusers.d/sshd.conf"
+  install -Dm644 "$startdir/10-omamobile-storage.rules" "$lib/udev/rules.d/10-omamobile-storage.rules"
+  install -Dm644 "$startdir/70-dma-heap.rules" "$lib/udev/rules.d/70-dma-heap.rules"
+  install -Dm644 "$startdir/modules.conf" "$lib/modules-load.d/omamobile-lemonadep.conf"
+  install -Dm644 "$startdir/no-suspend.conf" "$lib/systemd/sleep.conf.d/10-omamobile-no-suspend.conf"
+  install -Dm644 "$startdir/sched.conf" "$lib/sysctl.d/90-omamobile-sched.conf"
+  install -Dm644 "$startdir/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
+  install -Dm755 "$startdir/usb-gadget-bind" "$lib/omamobile/usb-gadget-bind"
+  install -Dm644 "$startdir/70-omamobile-usb-gadget.rules" "$lib/udev/rules.d/70-omamobile-usb-gadget.rules"
+  # a login on the gadget's serial port, for when the network doesn't come up
+  install -d "$lib/systemd/system/getty.target.wants"
+  ln -s ../serial-getty@.service "$lib/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

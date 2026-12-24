@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# From op9-gadget-bind in LuCiLuna/oneplus9pro-arch (GPL-2.0).
+# Bind the initramfs's USB gadget again when the controller comes back: a
+# Type-C role change removes the UDC, and with it usb0 and the serial console.
+g=/sys/kernel/config/usb_gadget/g1
+[ -f $g/UDC ] || exit 0
+[ -n "$(cat $g/UDC)" ] && exit 0
+echo "$1" > $g/UDC
