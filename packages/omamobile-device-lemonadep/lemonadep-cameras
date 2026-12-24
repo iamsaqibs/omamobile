@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# A camera sensor's first I2C read can time out at boot (seen with ov08a10),
+# and the camera system registers all its sensors or none: probe again.
+i2c=${LEMONADEP_I2C:-/sys/bus/i2c}
+for try in 1 2 3 4 5; do
+  missing=
+  for dev in "$i2c"/devices/*-*; do
+    case $(cat "$dev/name" 2>/dev/null) in
+      imx471 | imx766 | imx789 | ov08a10 | gc02m1b) ;;
+      *) continue ;;
+    esac
+    [ -e "$dev/driver" ] && continue
+    missing=1
+    echo "probing ${dev##*/} again"
+    echo "${dev##*/}" > "$i2c/drivers_probe"
+  done
+  [ -z "$missing" ] && exit 0
+  sleep "${LEMONADEP_WAIT:-3}"
+done
+echo "a camera sensor still has no driver" >&2
+exit 1

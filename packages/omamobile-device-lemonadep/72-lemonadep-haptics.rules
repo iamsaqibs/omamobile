@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# feedbackd's own list has this chip's siblings but not this one, so without
+# this nothing vibrates.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="aw8697-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"

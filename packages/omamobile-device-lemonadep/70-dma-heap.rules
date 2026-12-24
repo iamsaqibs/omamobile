@@ -1,3 +1,5 @@
-# SPDX-License-Identifier: MIT
-# libcamera and video buffers for the video group
-SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"
+# The camera's software ISP takes its frames from a dma-buf heap. Only "system"
+# is opened to users: libcamera prefers a contiguous (CMA) heap when it can open
+# one and doesn't fall back, and the 32 MB here is less than one 48 MB frame
+# from the large sensors. The ISP doesn't need contiguous memory.
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"

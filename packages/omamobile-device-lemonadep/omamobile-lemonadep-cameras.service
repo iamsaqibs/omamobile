@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Probe any camera sensor that timed out at boot
+After=systemd-modules-load.service systemd-udev-trigger.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/udevadm settle --timeout=30
+ExecStart=/usr/lib/omamobile/lemonadep-cameras
+
+[Install]
+WantedBy=multi-user.target

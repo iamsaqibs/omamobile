@@ -2,16 +2,36 @@
 pkgname=omamobile-device-lemonadep
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omamobile support for the OnePlus 9 Pro (lemonadep): USB networking, Adreno userland, storage rules"
+pkgdesc="Omamobile support for the OnePlus 9 Pro (lemonadep): USB networking, Adreno userland, modem, sensors, audio, storage rules"
 arch=(aarch64)
 url="https://github.com/omamobile/omamobile"
-# usb-gadget-bind is GPL-2.0-only, the rest MIT
+# usb-gadget-bind and the files fetched below are GPL-2.0-only, the rest MIT
 license=(MIT GPL-2.0-only)
 # Adreno 660: Arch's Mesa and freedreno, not [omamobile]'s panfrost build
-depends=(bash systemd mesa vulkan-freedreno linux-firmware-qcom linux-firmware-atheros bluez)
+depends=(bash systemd mesa vulkan-freedreno linux-firmware-qcom linux-firmware-atheros bluez
+         bluez-utils networkmanager iproute2
+         qrtr rmtfs tqftpserv 'modemmanager>=1.24.2-2.3' libqmi
+         hexagonrpc iio-sensor-proxy libssc
+         neard feedbackd
+         pipewire wireplumber alsa-ucm-conf alsa-utils swh-plugins)
+
+# Sound card profile, speaker limiter and sensor DSP config: from the port this
+# one is built on, at the pinned commit the kernel comes from (GPL-2.0).
+_commit=8e85b99cb7753222c4c53a0bc6ed9380f64c9988
+_raw=https://raw.githubusercontent.com/LuCiLuna/oneplus9pro-arch/$_commit/rootfs
+source=("card.conf::$_raw/usr/share/alsa/ucm2/conf.d/sm8250/OnePlus%209%20Pro.conf"
+        "HiFi.conf::$_raw/usr/share/alsa/ucm2/OnePlus/lemonadep/HiFi.conf"
+        "speaker-protection.conf::$_raw/etc/pipewire/pipewire.conf.d/op9-speaker-protection.conf"
+        "s16.conf::$_raw/etc/wireplumber/wireplumber.conf.d/51-op9-s16.conf"
+        "sns_reg.conf::$_raw/usr/share/qcom/sm8350/OnePlus/lemonade/sensors/sns_reg.conf")
+sha256sums=('1ed33b989b33491403f166ee2f5ffe34eab1b0deaff0042f143dc2800ec89e6b'
+            '640eaeb620be4c379e96b6fd47a056827c1cf3d56af51fe755628968ed56e6f4'
+            '0ac6afa726d3f1fb64de13d78e55d58a90d34a1f5eac0857f45be8cf1ca94aed'
+            '684c4a518368d7d8567272ab08189037231a0e6757dbaa69b63187a9f379be42'
+            '97aad1067349602634d85fc624fe742eef23a986e696ebc793b0ec219ec33c4a')
 
 package() {
-  local lib="$pkgdir/usr/lib"
+  local lib="$pkgdir/usr/lib" share="$pkgdir/usr/share" wants="$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   install -Dm644 "$startdir/20-usb-gadget.network" "$lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$startdir/10-omamobile-usb.conf" "$lib/NetworkManager/conf.d/10-omamobile-usb.conf"
   install -Dm644 "$startdir/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
@@ -27,5 +47,35 @@ package() {
   # a login on the gadget's serial port, for when the network doesn't come up
   install -d "$lib/systemd/system/getty.target.wants"
   ln -s ../serial-getty@.service "$lib/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
+
+  # modem: read-only storage service, Wi-Fi and Bluetooth addresses
+  install -Dm644 "$startdir/10-lemonadep-rmtfs.conf" "$lib/systemd/system/rmtfs.service.d/10-lemonadep.conf"
+  install -Dm755 "$startdir/lemonadep-addresses" "$lib/omamobile/lemonadep-addresses"
+  install -Dm644 "$startdir/omamobile-lemonadep-addresses.service" "$lib/systemd/system/omamobile-lemonadep-addresses.service"
+  install -Dm755 "$startdir/lemonadep-cameras" "$lib/omamobile/lemonadep-cameras"
+  install -Dm644 "$startdir/omamobile-lemonadep-cameras.service" "$lib/systemd/system/omamobile-lemonadep-cameras.service"
+  install -d "$wants"
+  local unit
+  for unit in rmtfs tqftpserv ModemManager omamobile-lemonadep-addresses \
+              omamobile-lemonadep-cameras; do
+    ln -s "../$unit.service" "$wants/$unit.service"
+  done
+
+  # sensors, haptics
+  install -Dm644 "$startdir/81-lemonadep-sensors.rules" "$lib/udev/rules.d/81-lemonadep-sensors.rules"
+  install -Dm644 "$startdir/10-lemonadep-hexagonrpcd.conf" "$lib/systemd/system/hexagonrpcd-sdsp.service.d/10-lemonadep.conf"
+  install -Dm644 "$startdir/10-lemonadep-iio-sensor-proxy.conf" "$lib/systemd/system/iio-sensor-proxy.service.d/10-lemonadep.conf"
+  install -Dm644 "$srcdir/sns_reg.conf" "$share/qcom/sm8350/OnePlus/lemonade/sensors/sns_reg.conf"
+  install -Dm644 "$startdir/72-lemonadep-haptics.rules" "$lib/udev/rules.d/72-lemonadep-haptics.rules"
+
+  # omamobile-firstboot's guard restarts SDDM if autologin loops: seen once here
+  ln -s ../omamobile-sddm-guard.service "$wants/omamobile-sddm-guard.service"
+
+  # audio: the limiter goes in with the profile that makes the speakers usable
+  install -Dm644 "$srcdir/card.conf" "$share/alsa/ucm2/conf.d/sm8250/OnePlus 9 Pro.conf"
+  install -Dm644 "$srcdir/HiFi.conf" "$share/alsa/ucm2/OnePlus/lemonadep/HiFi.conf"
+  install -Dm644 "$srcdir/speaker-protection.conf" "$share/pipewire/pipewire.conf.d/50-lemonadep-speaker-protection.conf"
+  install -Dm644 "$srcdir/s16.conf" "$share/wireplumber/wireplumber.conf.d/51-lemonadep-s16.conf"
+
   install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

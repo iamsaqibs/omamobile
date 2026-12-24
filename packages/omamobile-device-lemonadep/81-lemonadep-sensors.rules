@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# The sensors sit behind the sensor DSP (SLPI). iio-sensor-proxy's own rule
+# already asks for its light sensor and compass; add the other two, say how the
+# accelerometer is mounted, and start the file server the DSP reads through.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

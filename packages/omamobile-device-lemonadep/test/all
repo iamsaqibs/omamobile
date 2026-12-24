@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The recipe's promises that a build wouldn't notice breaking.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bash -n PKGBUILD lemonadep-addresses lemonadep-cameras usb-gadget-bind
+# the camera retry probes only the sensor that has no driver
+t=$(mktemp -d)
+mkdir -p "$t/devices/6-0036" "$t/devices/7-0010/driver" "$t/devices/1-0050"
+echo ov08a10 > "$t/devices/6-0036/name"; echo imx471 > "$t/devices/7-0010/name"; echo other > "$t/devices/1-0050/name"
+out=$(LEMONADEP_I2C=$t LEMONADEP_WAIT=0 sh lemonadep-cameras 2>/dev/null) && { echo "a sensor without a driver passed" >&2; exit 1; }
+[[ $(sort -u <<<"$out") == "probing 6-0036 again" && $(cat "$t/drivers_probe") == 6-0036 ]] || { echo "wrong camera probed: $out" >&2; exit 1; }
+mkdir "$t/devices/6-0036/driver"
+LEMONADEP_I2C=$t LEMONADEP_WAIT=0 sh lemonadep-cameras || { echo "bound sensors failed" >&2; exit 1; }
+grep -q '^ExecStart=/usr/bin/rmtfs -r ' 10-lemonadep-rmtfs.conf || { echo "rmtfs must run with -r" >&2; exit 1; }
+! grep -qE "^ *'?SKIP" PKGBUILD || { echo "a fetched file has no checksum" >&2; exit 1; }
+grep -q swh-plugins PKGBUILD && grep -q speaker-protection PKGBUILD || { echo "speakers without the limiter" >&2; exit 1; }
+# every local file the recipe installs exists
+for f in $(grep -oE '\$startdir/[A-Za-z0-9@._-]+' PKGBUILD | cut -d/ -f2); do [[ -e $f ]] || { echo "missing $f" >&2; exit 1; }; done
+echo ok
