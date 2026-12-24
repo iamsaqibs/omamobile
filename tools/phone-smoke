@@ -425,7 +425,8 @@ unit_rows
 
 # ---------------------------------------------------------------- USB
 udc=""
-for g in /sys/kernel/config/usb_gadget/*/UDC; do [[ -s $g ]] && udc=$(<"$g"); done
+# a second, unbound gadget (the initramfs keepalive) must not hide the bound one
+for g in /sys/kernel/config/usb_gadget/*/UDC; do u=$(cat "$g" 2>/dev/null); [[ -z $u ]] || udc=$u; done
 if [[ -n $udc ]]; then check ok 1 "USB gadget" "bound to $udc"; else check "not ok" 1 "USB gadget" "no gadget bound"; fi
 
 # ---------------------------------------------------------------- display, GPU, session
