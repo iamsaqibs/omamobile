@@ -33,4 +33,6 @@ d367067c1e35d6e99f7cd921e0a55ec6e46cb0d2bc681b1a4b39254c8c0416e7 https://pkgs.om
 # Hyprland 0.57 (and Arch Linux ARM's hyprtoolkit) need so=15. Without this
 # a phone installed before 2026-11-03 can't update and a fresh image can't be
 # built (#433). Unpin when Omarchy's stable channel has 0.16.
-1c4c6766b1a56099044cd408b6788855c9d94adcff6409f9c1eafd4d1e650bb4 https://fl.us.mirror.archlinuxarm.org/aarch64/extra/aquamarine-0.16.0-1-aarch64.pkg.tar.xz https://pkgs.omamobile.org/stable/aarch64/aquamarine-0.16.0-1-aarch64.pkg.tar.xz
+# -2 is -1 rebuilt for libdisplay-info 0.4 (so=4), which Arch Linux ARM now
+# ships; with -1 a fresh image can't be built (seen 2026-12-24).
+3dfe809ae12b045a3fab8eb81c7595973c9b917be5f4740b789f7c6fcd724c3b https://fl.us.mirror.archlinuxarm.org/aarch64/extra/aquamarine-0.16.0-2-aarch64.pkg.tar.xz
