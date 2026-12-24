@@ -1287,13 +1287,15 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) keyboard.available = false }
   }
 
-  // The rear flash LED in torch mode (leds-lm3644, white:torch). "100%" is
+  // The rear flash LED in torch mode (leds-lm3644 calls it white:torch,
+  // leds-qcom-flash white:flash, tried second). "100%" is
   // the device tree's torch cap, not the chip's maximum. brightnessctl goes
   // through logind's SetBrightness when it can't write sysfs itself, which
   // the active session may do for leds devices.
   QtObject {
     id: torch
 
+    property string led: "white:torch"
     property bool available: false
     property bool enabled: false
     readonly property string icon: "󰉄"
@@ -1305,14 +1307,14 @@ Item {
 
     function toggle() {
       if (!available || torchWrite.running) return
-      torchWrite.command = ["brightnessctl", "--device=white:torch", "--quiet", "set", enabled ? "0" : "100%"]
+      torchWrite.command = ["brightnessctl", "--device=" + led, "--quiet", "set", enabled ? "0" : "100%"]
       torchWrite.running = true
     }
   }
 
   Process {
     id: torchRead
-    command: ["brightnessctl", "--device=white:torch", "--machine-readable", "info"]
+    command: ["brightnessctl", "--device=" + torch.led, "--machine-readable", "info"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -1323,7 +1325,14 @@ Item {
         torch.enabled = isFinite(current) && current > 0
       }
     }
-    onExited: function(exitCode) { if (exitCode !== 0) torch.available = false }
+    onExited: function(exitCode) {
+      if (exitCode === 0) return
+      torch.available = false
+      if (torch.led === "white:torch") {
+        torch.led = "white:flash"
+        Qt.callLater(torch.refresh)
+      }
+    }
   }
 
   Process {
