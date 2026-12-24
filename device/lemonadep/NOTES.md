@@ -38,7 +38,6 @@ Open problems:
 - **A camera sensor timed out at boot, once** (`ov08a10`, I2C error -110), and no camera appeared at all. Binding it again by hand brought all five back. `omamobile-lemonadep-cameras` now probes such a sensor again at boot; it has not had to act on a real failure yet, only in its test.
 - **Two modem backup files are not served.** `rmtfs` looks for `oem_stanvbk` and `oem_dycnvbk`; this phone's partitions are `oplusstanvbk_a`/`_b` and `oplusdycnvbk`. The modem registers without them; what they would change is not known.
 - **Earpiece:** the first sound right after switching to the earpiece profile also came from the bottom speaker.
-- **Slot not marked successful**, see [Persistent install](#persistent-install).
 
 ## 2026-12-24: first boot of Omarchy, from a RAM-booted image
 
@@ -110,9 +109,9 @@ fastboot reboot
 
 Done on the tested phone on 2026-12-24, with the owner's consent: `fastboot flash boot_a boot.img`, no `vbmeta` write. To repeat it, build the image with `VENDOR_BOOT=STOCK/vendor_boot.img tools/lemonadep-boot` and no `CMDLINE_EXTRA` (`panic=10`; `INITRAMFS_USB_RECOVERY=no` is in `device.conf`).
 
-**The slot is not marked successful.** Flashing cleared the flag, nothing on the phone sets it, and `boot_b` is unbootable. Each boot uses one of `boot_a`'s tries (7 after `fastboot --set-active=a`); when they run out the bootloader is expected to give up on the slot, so until it is marked, run `fastboot --set-active=a` every few boots.
+**The slot is marked successful** (2026-12-25). Flashing `boot_a` clears the mark, and `fastboot --set-active=a` is expected to as well. Unmarked, each boot uses one of `boot_a`'s tries and, with `boot_b` unbootable, the phone stops booting when they run out. So don't run `--set-active` on the marked slot, and mark it again after every flash of `boot_a`.
 
-**Marking it** writes four GPT sectors on `sde` (the `CONTRIBUTING.md` §3.1 entry). **It has not been run:** the bootloader (`abl_a`) is on `sde` too, and no unbrick package for the China LE2120 was confirmed, so the owner has to accept that a bad write may not be recoverable. Flags read from the phone before, on 2026-12-25: `boot_a` priority 3, active, retry 6, successful no, unbootable no; `boot_b` priority 2, not active, retry 5, successful yes, unbootable yes. The dry run plans one change, `boot_a`'s attributes `0x0037000000000000` to `0x0077000000000000`, with the CRCs.
+**Marking it** writes four GPT sectors on `sde` (the `CONTRIBUTING.md` §3.1 entry). The bootloader (`abl_a`) is on `sde` too, and no unbrick package for the China LE2120 was confirmed, so the owner has to accept that a bad write may not be recoverable; the tested phone's owner did. `boot_a` before: priority 3, active, retry 6, successful no, unbootable no. After the write and a restart: priority 3, active, retry 6, successful yes, unbootable no. `boot_b` unchanged (priority 2, not active, retry 5, successful yes, unbootable yes). Against the saved table, each copy differs in one attribute byte and its two checksums, nothing else.
 
 ```sh
 # the phone running from boot_a; the storage guard keeps sde read-only
@@ -123,8 +122,6 @@ tools/mark-slot-b --device lemonadep                  # must say "already marked
 tools/phone-ssh blockdev --setro /dev/sde
 tools/phone-ssh systemctl reboot
 ```
-
-`fastboot --set-active=a` and flashing `boot_a` are both expected to clear the mark: run this again after either.
 
 **Rollback.** The tool saves the four old and new sectors on the computer before writing (`~/android/reference/lemonadep/mark-slot-a-sde/`); run again after an interrupted write, it finishes it or puts the old sectors back. That needs Linux still running, so **do not restart the phone after a failed write**. If the phone no longer starts but still reaches fastboot (Volume Up + Volume Down + Power), `fastboot flash boot_a STOCK/boot.img` is the way back to stock. If the table itself is damaged the bootloader may not load at all; what is left then is Qualcomm's emergency download mode with a package for this model, not confirmed to exist.
 
