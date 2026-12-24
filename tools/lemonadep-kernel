@@ -1,0 +1,44 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Builds the OnePlus 9 Pro kernel: LuCiLuna/oneplus9pro-arch's patches on Linux
+# (GPL-2.0, pinned below, not vendored) plus device/lemonadep/kernel.config.
+# Output, the layout tools/build-rootfs reads:
+#   $KERNEL_OUT/{arch/arm64/boot,config,include/config/kernel.release,modules-<release>.tar.zst}
+# The tree and objects stay in a docker volume: a case-insensitive host
+# filesystem can't hold a Linux checkout.
+set -euo pipefail
+PIN=8e85b99cb7753222c4c53a0bc6ed9380f64c9988
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+KERNEL_OUT=${KERNEL_OUT:-$HOME/omamobile-kernel/out-lemonadep}
+mkdir -p "$KERNEL_OUT"
+
+docker run --rm --platform linux/arm64 -e PIN="$PIN" -e JOBS="${JOBS:-6}" \
+  -v omamobile-lemonadep-kernel:/work \
+  -v "$ROOT/device/lemonadep/kernel.config:/fragment:ro" \
+  -v "$KERNEL_OUT:/out" ubuntu:24.04 bash -euc '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends build-essential bc bison flex \
+    libssl-dev libelf-dev libdw-dev git ca-certificates cpio kmod zstd python3 >/dev/null
+  git config --global --add safe.directory "*"
+  cd /work
+  [ -d op9 ] || git clone -q https://github.com/LuCiLuna/oneplus9pro-arch op9
+  git -C op9 fetch -q origin "$PIN" && git -C op9 checkout -q --force "$PIN"
+  # their build.sh reads kernel/op9.config: append ours, olddefconfig takes the last value
+  cat /fragment >> op9/kernel/op9.config
+  op9/kernel/build.sh /work/build-dir
+
+  b=/work/build-dir
+  # every option we asked for must have survived olddefconfig
+  missing=$(grep -E "^CONFIG_[A-Z0-9_]+=" /fragment | grep -vxFf $b/build/.config || true)
+  [ -z "$missing" ] || { echo "warning: not in the final .config:"; echo "$missing"; } | tee /out/config-missing.txt
+  rel=$(cat $b/build/include/config/kernel.release)
+  mkdir -p /out/arch/arm64/boot/dts/qcom
+  cp $b/build/arch/arm64/boot/Image /out/arch/arm64/boot/
+  cp $b/build/arch/arm64/boot/dts/qcom/sm8350-oneplus-lemonadep.dtb /out/arch/arm64/boot/dts/qcom/
+  cp $b/build/.config /out/config
+  mkdir -p /out/include/config && echo "$rel" > /out/include/config/kernel.release
+  tar -C $b/modroot/lib/modules --exclude=build --exclude=source --owner=0 --group=0 -cf - "$rel" |
+    zstd -q -T0 -10 -f -o /out/modules-$rel.tar.zst
+  echo "built $rel"
+'

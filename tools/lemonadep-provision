@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Makes the owner's private copy of a built lemonadep root image: the phone's
+# own firmware (tools/lemonadep-firmware) and the first-boot answers. The
+# result holds proprietary files and a password hash: never commit or share it.
+#
+#   PHONE_USER=name PHONE_PIN=123456 tools/lemonadep-provision IMAGE FW_DIR OUT
+# PHONE_TZ (default UTC); SSH_PUBKEYS (default ~/.ssh/*.pub).
+set -euo pipefail
+[[ $# == 3 ]] || { sed -n '2,10p' "$0" >&2; exit 2; }
+: "${PHONE_USER:?}" "${PHONE_PIN:?}"
+[[ $PHONE_PIN =~ ^[0-9]{4,12}$ ]] || { echo "PHONE_PIN must be 4-12 digits" >&2; exit 1; }
+[[ -s $1 ]] || { echo "no image $1" >&2; exit 1; }
+[[ -d $2/usr/lib/firmware ]] || { echo "no firmware tree in $2" >&2; exit 1; }
+[[ ! -e $3 ]] || { echo "$3 exists; remove it first" >&2; exit 1; }
+img=$1 fw=$(cd "$2" && pwd) out=$3
+keys=${SSH_PUBKEYS:-$(cat "$HOME"/.ssh/*.pub)}
+cp -c "$img" "$out" 2>/dev/null || cp "$img" "$out" # APFS clone when possible
+chmod 600 "$out"
+dir=$(cd "$(dirname "$out")" && pwd)
+
+printf '%s\n' "$PHONE_PIN" | docker run --rm -i --privileged --platform linux/arm64 \
+  -v "$dir:/img" -v "$fw:/fw:ro" -e IMG="/img/$(basename "$out")" \
+  -e PHONE_USER="$PHONE_USER" -e PHONE_TZ="${PHONE_TZ:-UTC}" -e KEYS="$keys" ubuntu:24.04 bash -euc '
+  export DEBIAN_FRONTEND=noninteractive
+  read -r pin
+  apt-get update -qq </dev/null
+  apt-get install -y -qq --no-install-recommends e2fsprogs openssl </dev/null >/dev/null
+  hash=$(printf "%s\n" "$pin" | openssl passwd -6 -stdin)
+
+  free=$(dumpe2fs -h "$IMG" 2>/dev/null | awk -F: "/^Free blocks/ {print \$2 * 1}")
+  if ((free * 4096 < 1 << 30)); then
+    truncate -s +2G "$IMG"
+    e2fsck -f -p "$IMG" >/dev/null
+    resize2fs "$IMG" >/dev/null 2>&1
+  fi
+  mkdir -p /mnt/r
+  mount -o loop "$IMG" /mnt/r
+  trap "umount /mnt/r 2>/dev/null || true" EXIT
+  # root-owned, and the image keeps its own /, /usr, /usr/lib ownership and modes
+  tar -C /fw --owner=0 --group=0 --mode=u=rwX,go=rX -cf - . | tar -C /mnt/r -xpf - --no-overwrite-dir
+
+  conf=/mnt/r/etc/omamobile/firstboot.conf
+  [[ -f $conf ]] || { echo "no firstboot.conf placeholder in the image" >&2; exit 1; }
+  {
+    printf "USERNAME=%s\nPASSWORD_HASH=%s\nTIMEZONE=%s\nCREDENTIAL=pin\n" "$PHONE_USER" "$hash" "$PHONE_TZ"
+    while IFS= read -r k; do [[ -z $k ]] || printf "SSH_KEY=%s\n" "$k"; done <<<"$KEYS"
+  } >"$conf"
+  install -d -m 700 /mnt/r/root/.ssh
+  printf "%s\n" "$KEYS" >/mnt/r/root/.ssh/authorized_keys
+  chmod 600 /mnt/r/root/.ssh/authorized_keys
+
+  # self-checks: a rejected config leaves no user; no display modules, a black screen
+  OMAMOBILE_FIRSTBOOT_ROOT=/mnt/r bash /mnt/r/usr/bin/omamobile-firstboot --check
+  mods=(/mnt/r/usr/lib/modules/*)
+  for m in /msm.ko panel-samsung-amb670yf01 synaptics; do
+    grep -q "$m" "${mods[0]}/modules.dep" || { echo "module $m missing for ${mods[0]##*/}" >&2; exit 1; }
+  done
+  stat -c "%a %U:%G %n" /mnt/r /mnt/r/usr /mnt/r/usr/lib /mnt/r/usr/lib/firmware /mnt/r/root /mnt/r/root/.ssh "$conf"
+  umount /mnt/r
+  # The phone reads 1970 in the initramfs: with a mount time from this host,
+  # resize2fs takes the file system for unchecked and grow_root fails.
+  debugfs -w -R "set_super_value mtime 0" "$IMG" 2>/dev/null
+  e2fsck -f -n "$IMG" >/dev/null
+  dumpe2fs -h "$IMG" 2>/dev/null | grep -E "volume name|Block count|Free blocks"
+'
+echo "private image: $out"

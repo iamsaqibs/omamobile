@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Builds the lemonadep initramfs and boot.img in a Linux container (needs no
+# Linux host). VENDOR_BOOT=<stock vendor_boot.img> tools/lemonadep-boot
+# CMDLINE_EXTRA=omamobile.initramfs makes a RAM-only image for `fastboot boot`
+# that never touches userdata. Writes nothing to the phone.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+KERNEL_OUT=${KERNEL_OUT:-$HOME/omamobile-kernel/out-lemonadep}
+: "${VENDOR_BOOT:?set VENDOR_BOOT to the stock vendor_boot.img of this phone}"
+[[ -s $VENDOR_BOOT ]] || { echo "no $VENDOR_BOOT" >&2; exit 1; }
+keys=$(cat "$HOME"/.ssh/*.pub)
+
+docker run --rm --platform linux/arm64 -e KEYS="$keys" -e CMDLINE_EXTRA="${CMDLINE_EXTRA:-}" \
+  -v "$ROOT:/src" -v "$KERNEL_OUT:/out" -v "$VENDOR_BOOT:/vendor_boot.img:ro" ubuntu:24.04 bash -euc '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends ca-certificates clang lld cpio curl lz4 mkbootimg python3 >/dev/null
+  mkdir -p /root/.ssh && echo "$KEYS" > /root/.ssh/host.pub
+  # noble mkbootimg imports a module its package leaves out (GKI signing, unused)
+  mkdir -p /tmp/stub/gki && echo "generate_gki_certificate = None" > /tmp/stub/gki/generate_gki_certificate.py
+  export PYTHONPATH=/tmp/stub
+  cd /src
+  export DEVICE=lemonadep KERNEL_OUT=/out VENDOR_BOOT=/vendor_boot.img
+  bin/omamobile initramfs
+  bin/omamobile images
+'

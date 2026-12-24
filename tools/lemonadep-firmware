@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Collects the firmware this phone needs from its own stock images into a
+# tree that tools/lemonadep-provision lays over the root image. Never commit or
+# share the result: it is proprietary, and the sensor registry is this phone's
+# calibration. Layout: LuCiLuna/oneplus9pro-arch docs/INSTALL.md step 5.
+#
+#   tools/lemonadep-firmware STOCK_IMG_DIR BACKUP_DIR OUT_DIR
+#     STOCK_IMG_DIR  vendor.img, odm.img of your firmware (tools/lemonadep-payload)
+#     BACKUP_DIR     modem_a.img, persist.img read off your phone
+#     OUT_DIR        new or empty; kept outside the repository
+set -euo pipefail
+PIN=8e85b99cb7753222c4c53a0bc6ed9380f64c9988
+[[ $# == 3 ]] || { sed -n '2,13p' "$0" >&2; exit 2; }
+stock=$(cd "$1" && pwd) backup=$(cd "$2" && pwd)
+mkdir -p "$3" && out=$(cd "$3" && pwd)
+[[ -z $(ls -A "$out") ]] || { echo "$out is not empty" >&2; exit 1; }
+for f in "$stock/vendor.img" "$stock/odm.img" "$backup/modem_a.img" "$backup/persist.img"; do
+  [[ -s $f ]] || { echo "no $f" >&2; exit 1; }
+done
+
+docker run --rm --platform linux/arm64 -e PIN="$PIN" \
+  -v "$stock:/stock:ro" -v "$backup:/backup:ro" -v "$out:/out" ubuntu:24.04 bash -euc '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends ca-certificates curl e2fsprogs erofs-utils mtools python3 >/dev/null
+  curl -fsSL "https://raw.githubusercontent.com/LuCiLuna/oneplus9pro-arch/$PIN/tools/pil-squash.py" -o /tmp/pil-squash.py
+  mkdir /tmp/v /tmp/o /tmp/m
+  fsck.erofs --extract=/tmp/v /stock/vendor.img >/dev/null
+  fsck.erofs --extract=/tmp/o /stock/odm.img >/dev/null
+  mcopy -s -n -i /backup/modem_a.img ::/image /tmp/m/
+
+  lib=/out/usr/lib/firmware
+  fw=$lib/qcom/sm8350/OnePlus/lemonade
+  mkdir -p $fw
+  for n in adsp cdsp slpi modem; do python3 -I /tmp/pil-squash.py $fw/$n.mbn /tmp/m/image/$n.mdt; done
+  for n in a660_zap ipa_fws vpu20_4v; do python3 -I /tmp/pil-squash.py $fw/$n.mbn /tmp/v/firmware/$n.mdt; done
+  cp /tmp/m/image/*.jsn /tmp/v/firmware/a660_sqe.fw /tmp/v/firmware/a660_gmu.bin $fw/
+  cp -r /tmp/m/image/modem_pr $fw/
+  ln -s sm8350/OnePlus/lemonade/a660_sqe.fw $lib/qcom/a660_sqe.fw
+  ln -s sm8350/OnePlus/lemonade/a660_gmu.bin $lib/qcom/a660_gmu.bin
+  for d in hw2.0 hw2.1; do
+    w=$lib/updates/ath11k/WCN6855/$d
+    mkdir -p $w
+    cp /tmp/m/image/amss.bin /tmp/m/image/m3.bin /tmp/o/etc/wifi/regdb.bin $w/
+    cp /tmp/o/etc/wifi/bdwlan.elf $w/board.bin
+  done
+
+  # sensor calibration: debugfs reads the copy, persist is never mounted
+  q=/out/usr/share/qcom/sm8350/OnePlus/lemonade/sensors/registry
+  mkdir -p $q
+  debugfs -R "rdump /sensors/registry/registry $q" /backup/persist.img 2>/dev/null
+  [ -n "$(ls -A $q/registry 2>/dev/null)" ] || { echo "warning: no sensor registry in persist.img"; }
+  echo version=4 > $q/sns_reg_version
+  du -sh /out; find $lib -maxdepth 4 | head -40
+'

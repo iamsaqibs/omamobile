@@ -1,0 +1,19 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Run a repository command on a non-Linux host, in a Linux container that
+# drives the same docker daemon: tools/lemonadep-host tools/build-rootfs ...
+# Paths are mounted where they are, since the scripts hand them to `docker -v`.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CACHE=${ALARM_CACHE:-$HOME/.cache/omamobile-rootfs}
+KERNEL_OUT=${KERNEL_OUT:-$HOME/omamobile-kernel/out-lemonadep}
+mkdir -p "$CACHE/tmp" "$KERNEL_OUT"
+docker build -q -t omamobile-lemonadep-host - >/dev/null <<'D'
+FROM ubuntu:24.04
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+  binutils ca-certificates curl docker.io e2fsprogs libarchive-tools git gnupg gpgv openssl python3 util-linux xz-utils zstd
+D
+exec docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$ROOT:$ROOT" -v "$CACHE:$CACHE" -v "$KERNEL_OUT:$KERNEL_OUT" -w "$ROOT" \
+  -e ALARM_CACHE="$CACHE" -e TMPDIR="$CACHE/tmp" -e KERNEL_OUT="$KERNEL_OUT" -e DEVICE="${DEVICE:-lemonadep}" \
+  omamobile-lemonadep-host bash -c 'git config --global --add safe.directory "*"; exec "$@"' -- "$@"
