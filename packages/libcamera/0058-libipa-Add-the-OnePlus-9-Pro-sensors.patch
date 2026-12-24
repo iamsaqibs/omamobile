@@ -1,0 +1,101 @@
+From: Omamobile
+Subject: [PATCH] libipa: Add the OnePlus 9 Pro's camera sensors
+
+Gain models and black levels for the IMX789, IMX766, IMX471, OV08A10 and
+GC02M1B. Without a helper the software ISP's exposure loop divides by the
+sensor's default gain code, which is 0 on the Sony sensors, so it drove
+their exposure to the minimum and every frame was black.
+
+---
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index aab98a1..f481e59 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -542,6 +542,18 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("imx214", CameraSensorHelperImx214)
+ 
++class CameraSensorHelperGc02m1b : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperGc02m1b()
++	{
++		/* Codes 1024 to 16384 for 1x to 16x. */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("gc02m1b", CameraSensorHelperGc02m1b)
++
+ class CameraSensorHelperImx219 : public CameraSensorHelper
+ {
+ public:
+@@ -649,6 +661,18 @@ class CameraSensorHelperImx462 : public CameraSensorHelperImx290
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("imx462", CameraSensorHelperImx462)
+ 
++class CameraSensorHelperImx471 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx471()
++	{
++		/* Codes 0 to 960 for 1x to 16x; 64 at 10 bits (OnePlus 9 Pro). */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 0, 1024, -1, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx471", CameraSensorHelperImx471)
++
+ class CameraSensorHelperImx477 : public CameraSensorHelper
+ {
+ public:
+@@ -682,6 +706,30 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("imx708", CameraSensorHelperImx708)
+ 
++class CameraSensorHelperImx766 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx766()
++	{
++		/* Codes 0 to 960 for 1x to 16x; 64 at 10 bits (OnePlus 9 Pro). */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 0, 1024, -1, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx766", CameraSensorHelperImx766)
++
++class CameraSensorHelperImx789 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx789()
++	{
++		/* Codes 0 to 960 for 1x to 16x; 64 at 10 bits (OnePlus 9 Pro). */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 0, 1024, -1, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx789", CameraSensorHelperImx789)
++
+ class CameraSensorHelperOv01a10 : public CameraSensorHelper
+ {
+ public:
+@@ -694,6 +742,18 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov01a10", CameraSensorHelperOv01a10)
+ 
++class CameraSensorHelperOv08a10 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv08a10()
++	{
++		/* Codes 256 to 3968 for 1x to 15.5x. */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 256 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov08a10", CameraSensorHelperOv08a10)
++
+ class CameraSensorHelperOv08x40 : public CameraSensorHelper
+ {
+ public:
