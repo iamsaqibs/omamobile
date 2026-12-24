@@ -109,7 +109,7 @@ fastboot reboot
 
 Done on the tested phone on 2026-12-24, with the owner's consent: `fastboot flash boot_a boot.img`, no `vbmeta` write. To repeat it, build the image with `VENDOR_BOOT=STOCK/vendor_boot.img tools/lemonadep-boot` and no `CMDLINE_EXTRA` (`panic=10`; `INITRAMFS_USB_RECOVERY=no` is in `device.conf`).
 
-**The slot is marked successful** (2026-12-25). Flashing `boot_a` clears the mark, and `fastboot --set-active=a` is expected to as well. Unmarked, each boot uses one of `boot_a`'s tries and, with `boot_b` unbootable, the phone stops booting when they run out. So don't run `--set-active` on the marked slot, and mark it again after every flash of `boot_a`.
+**The slot is marked successful** (2026-12-25). Flashing `boot_a` clears the mark, and `fastboot --set-active=a` is expected to as well. Unmarked, each boot uses one of `boot_a`'s tries and, with `boot_b` unbootable, the phone is expected to stop booting when they run out (not tried). So don't run `--set-active` on the marked slot, and mark it again after every flash of `boot_a`.
 
 **Marking it** writes four GPT sectors on `sde` (the `CONTRIBUTING.md` §3.1 entry). The bootloader (`abl_a`) is on `sde` too, and no unbrick package for the China LE2120 was confirmed, so the owner has to accept that a bad write may not be recoverable; the tested phone's owner did. `boot_a` before: priority 3, active, retry 6, successful no, unbootable no. After the write and a restart: priority 3, active, retry 6, successful yes, unbootable no. `boot_b` unchanged (priority 2, not active, retry 5, successful yes, unbootable yes). Against the saved table, each copy differs in one attribute byte and its two checksums, nothing else.
 
