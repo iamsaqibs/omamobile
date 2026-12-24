@@ -17,7 +17,7 @@ One phone: an LE2120 (China model) on `LE2120_14.0.0.1901(CN01)`, ColorOS 14, bo
 | Wi-Fi | connects with the address the modem holds; ping | |
 | Bluetooth | powered with the modem's address; a scan found devices | pairing, audio |
 | NFC | `neard` started: `nfc0` powered and polling | reading a tag |
-| Modem | one stable modem with two SIM cards, registered while roaming, only 2G (EDGE) seen; 2G, 3G and 4G allowed | calls, SMS, mobile data, 5G, eSIM |
+| Modem | one stable modem with two SIM cards, registered while roaming, only 2G (EDGE) seen; 2G, 3G and 4G allowed, and the network rejects this SIM on LTE (cause 15, no suitable cells in the location area) and on UMTS (cause 15; packet service, cause 14, not allowed in this PLMN). Registration took more than 40 s after boot | another SIM, another network, calls, SMS, mobile data, 5G, eSIM |
 | GNSS | NMEA, up to 4 satellites with signal indoors | a position fix, GeoClue, apps |
 | Sensors | accelerometer, light, proximity and compass through `ssccli` and `iio-sensor-proxy` | turning the phone, covering the sensor; no gyroscope is exposed |
 | Speakers, mics | both speakers (left is the top one) through the limiter, measured with the mics; both mics; earpiece as the card profile `HiFi (Earpiece, Headphones, Mic)` | call audio, USB-C headphones |
@@ -35,7 +35,8 @@ Open problems:
 
 - **Compositor crash, seen once.** Turning the screen on with `hyprctl` dpms killed Hyprland, which came back in safe mode (no config, no shell) until the next boot. No core dump or signal record; eight more off/on cycles under `strace`, some locked, did not repeat it.
 - **Login loop, seen once** on the first boot of the installed system: the first autologin session died and every later try failed with `sddm-helper exited with 5`, more than 3000 times, until `sddm` was restarted by hand. Why the first one died is not known. The device package now turns on `omamobile-sddm-guard`, which restarts `sddm` when that happens; the guard has not had to act on this phone.
-- **A camera sensor timed out at boot, once** (`ov08a10`, I2C error -110), and no camera appeared at all. Probing it again by hand brought all five back; `omamobile-lemonadep-cameras` now does that at boot.
+- **A camera sensor timed out at boot, once** (`ov08a10`, I2C error -110), and no camera appeared at all. Binding it again by hand brought all five back. `omamobile-lemonadep-cameras` now probes such a sensor again at boot; it has not had to act on a real failure yet, only in its test.
+- **Two modem backup files are not served.** `rmtfs` looks for `oem_stanvbk` and `oem_dycnvbk`; this phone's partitions are `oplusstanvbk_a`/`_b` and `oplusdycnvbk`. The modem registers without them; what they would change is not known.
 - **Earpiece:** the first sound right after switching to the earpiece profile also came from the bottom speaker.
 - **Slot not marked successful**, see [Persistent install](#persistent-install).
 
@@ -114,3 +115,10 @@ Done on the tested phone on 2026-12-24, with the owner's consent: `fastboot flas
 ## Test suite
 
 `tests/all`, run test by test in `tools/lemonadep-host` on 2026-12-24: `boot-method`, `initramfs-steps`, `images-layout` pass with these changes. `kernel-pr-check`, `local-builds` and the felix, lynx and panther package tests fail the same way on a clean upstream checkout in that container. `kexec` failed once in the full run and passed alone, both clean and changed.
+
+On 2026-12-25, in the same container (no `cc`, `make`, `patch` or `dbus`):
+
+- `tests/packages`: 565 ok and 40 not ok on this branch; 563 ok and the same 40 not ok lines on the upstream base (`456d8266`). `omamobile-device-lemonadep` passes.
+- `packages/omamobile-shell/test/all`, which stops at its first failing group: 142 ok and 2 not ok (`omamobile-setup-user`), the same on the base.
+- `tests/phone-smoke` and `tools/pr-check upstream/main` pass.
+- `tools/phone-smoke` on the phone: the one required check not ok is `boot` (slot `a`; the project's builds boot from `b`). Also not ok: new `dmesg` errors, and the compositor's unit failed on the first boot.
