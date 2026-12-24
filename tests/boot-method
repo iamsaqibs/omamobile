@@ -119,6 +119,27 @@ done
 [[ ! -e $t/calls && ! -e $t/work ]] || fail "the enchilada descriptor accessed a phone or prepared an image"
 echo 'ok - enchilada images reach the kernel check; fastboot/flash/push and both installer modes refuse android-v0'
 
+# The shipped lemonadep descriptor (android-v2): images gets past the
+# descriptor checks; fastboot, flash, push and the installer refuse it, and a
+# descriptor that would open a boot partition to writes is refused.
+mkdir -p "$t/repo/device/lemonadep"
+cp device/lemonadep/device.conf "$t/repo/device/lemonadep/"
+if DEVICE=lemonadep KERNEL_OUT="$t/no-kernel" "$t/repo/bin/omamobile" images > "$t/log" 2>&1; then fail "lemonadep images succeeds without a kernel"; fi
+grep -q 'build the kernel first' "$t/log" || fail "lemonadep images fails for the wrong reason"
+for cmd in fastboot flash push; do
+  if DEVICE=lemonadep "$t/repo/bin/omamobile" "$cmd" > "$t/log" 2>&1; then fail "lemonadep $cmd succeeds"; fi
+  grep -q "$cmd refuses BOOT_METHOD=android-v2" "$t/log" || fail "lemonadep $cmd fails for the wrong reason"
+done
+for dry in '' --dry-run; do
+  if "$t/repo/tools/install-phone" --device lemonadep $dry --work "$t/work" > "$t/log" 2>&1; then fail "lemonadep installs"; fi
+  grep -q 'unsupported BOOT_METHOD=android-v2;' "$t/log" || fail "lemonadep installer fails for the wrong reason"
+done
+sed -i.bak 's/^UFS_RW=.*/UFS_RW="userdata boot_b"/' "$t/repo/device/lemonadep/device.conf"
+if DEVICE=lemonadep "$t/repo/bin/omamobile" images > "$t/log" 2>&1; then fail "android-v2 accepts a writable boot partition"; fi
+grep -q 'android-v2 UFS_RW may hold only userdata' "$t/log" || fail "android-v2 UFS_RW fails for the wrong reason"
+[[ ! -e $t/calls && ! -e $t/work ]] || fail "the lemonadep descriptor accessed a phone or prepared an image"
+echo 'ok - BOOT_METHOD=android-v2: images reach the kernel check; phone commands, the installer and writable boot partitions are refused'
+
 # Header fields must be present and numeric; BOOT_IMAGES is boot only and
 # boot_b must be writable.
 mkdir -p "$t/repo/device/v0probe"

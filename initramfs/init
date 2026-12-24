@@ -446,6 +446,14 @@ grep -q omamobile.ufs-probe /proc/cmdline && (
 
 say "ready"
 
+# Some kernels drop unclaimed display power once deferred probing times out,
+# which resets the phone in an initramfs. Registering a driver restarts that
+# timer; binding a second, UDC-less gadget does. Stops at switch_root (kill -1).
+if [ -f /etc/omamobile-keepalive ]; then
+  mkdir -p /sys/kernel/config/usb_gadget/keepalive
+  ( while sleep 10; do echo none > /sys/kernel/config/usb_gadget/keepalive/UDC; done 2>/dev/null ) &
+fi
+
 # Self-recovery for bring-up: if the host never configures the USB gadget,
 # show why on screen, then crash so the phone falls back to stock Android.
 if [ "$(cat /etc/omamobile-usb-recovery 2>/dev/null)" != no ]; then

@@ -134,8 +134,8 @@ load_device() {
     fi
   done < "$file"
   case $DEV_BOOT_METHOD in
-    android-v4|android-v0|qcom-abl|ram-only) ;;
-    *) die "$file: unsupported BOOT_METHOD=$DEV_BOOT_METHOD; this command supports android-v4, android-v0, qcom-abl and ram-only" ;;
+    android-v4|android-v2|android-v0|qcom-abl|ram-only) ;;
+    *) die "$file: unsupported BOOT_METHOD=$DEV_BOOT_METHOD; this command supports android-v4, android-v2, android-v0, qcom-abl and ram-only" ;;
   esac
   [[ $DEV_CODENAME == "$DEVICE" ]] || die "$file: CODENAME=$DEV_CODENAME, expected $DEVICE"
   if [[ $DEV_BOOT_METHOD == ram-only ]]; then
@@ -182,6 +182,16 @@ load_device() {
     [[ $DEV_PAGESIZE =~ ^(2048|4096|8192|16384)$ ]] || die "$file: PAGESIZE must be 2048, 4096, 8192 or 16384"
     [[ $DEV_BOOT_IMAGES == boot ]] || die "$file: android-v0 BOOT_IMAGES may hold only boot"
     slot_b_allowed boot || die "$file: boot_b is not in UFS_RW"
+  elif [[ $DEV_BOOT_METHOD == android-v2 ]]; then
+    # One header-v2 boot.img that carries the stock vendor_boot DTB blob
+    # (OnePlus SM8350 ABL refuses anything else). Written by hand with
+    # fastboot only, so the guard keeps every boot partition read-only.
+    for key in CODENAME SOC PACKAGE DTB BOOT_IMAGES UFS_RW INITRAMFS_INIT PANEL_SIZE CMDLINE; do
+      p="DEV_$key"
+      [[ -n ${!p:-} ]] || die "$file: $key is missing"
+    done
+    [[ $DEV_BOOT_IMAGES == boot ]] || die "$file: android-v2 BOOT_IMAGES may hold only boot"
+    [[ $DEV_UFS_RW == userdata ]] || die "$file: android-v2 UFS_RW may hold only userdata"
   elif [[ $DEV_BOOT_METHOD == qcom-abl ]]; then
     for key in CODENAME SOC PACKAGE DTB BOOT_IMAGES UFS_RW INITRAMFS_INIT PANEL_SIZE; do
       p="DEV_$key"
@@ -659,6 +669,9 @@ initramfs_config() {
   if [[ -n ${DEV_BRINGUP_PROBE:-} ]]; then
     : > "$etc/omamobile-bringup-probe"
   fi
+  if [[ ${DEV_INITRAMFS_KEEPALIVE:-} == 1 ]]; then
+    : > "$etc/omamobile-keepalive"
+  fi
   # The storage guard's allowlist. Without this file the init leaves every
   # partition read-only.
   printf '%s\n' "${rw[*]}" > "$etc/omamobile-ufs-rw"
@@ -980,7 +993,7 @@ cmd_images() {
     [[ $(cat "$KERNEL_OUT/initramfs.release" 2>/dev/null) == "$(cat "$KERNEL_OUT/include/config/kernel.release")" ]] ||
       die "the initramfs modules are not from this kernel build: omamobile modules && omamobile initramfs"
   fi
-  if [[ $DEV_BOOT_METHOD != qcom-abl ]]; then
+  if [[ $DEV_BOOT_METHOD != qcom-abl && $DEV_BOOT_METHOD != android-v2 ]]; then
     [[ -f $tools/mkbootimg.py ]] ||
       die "no mkbootimg.py in $tools: run tools/fetch-toolchain, or set SRC_DIR to an Android checkout (or MKBOOTIMG_DIR)"
   fi
@@ -1031,6 +1044,27 @@ cmd_images() {
     rm -f "$img/Image.gz"
     printf '%s\n' "$DEV_CODENAME" > "$img/DEVICE"
     ls -lh "$img"/*.img
+    sha256sum "$img/boot.img"
+    return 0
+  fi
+
+  if [[ $DEV_BOOT_METHOD == android-v2 ]]; then
+    # The kernel boots its built-in device tree and ignores this blob, but ABL
+    # rejects an image without it. It is OnePlus's: from your phone's firmware,
+    # never committed. Offsets: LuCiLuna/oneplus9pro-arch scripts/mkboot.sh.
+    [[ -s ${VENDOR_BOOT:-} ]] ||
+      die "android-v2 images need VENDOR_BOOT= your phone's stock vendor_boot.img (never committed)"
+    command -v mkbootimg >/dev/null && command -v unpack_bootimg >/dev/null ||
+      die "android-v2 images need mkbootimg and unpack_bootimg on PATH"
+    unpack_bootimg --boot_img "$VENDOR_BOOT" --out "$img/vendor_boot" >/dev/null
+    [[ -s $img/vendor_boot/dtb ]] || die "$VENDOR_BOOT: no dtb section; is it vendor_boot.img?"
+    mkbootimg --header_version 2 --kernel "$boot/Image" --dtb "$img/vendor_boot/dtb" \
+      --ramdisk "$KERNEL_OUT/initramfs.cpio.lz4" --cmdline "$DEV_CMDLINE${CMDLINE_EXTRA:+ $CMDLINE_EXTRA}" \
+      --base 0x0 --kernel_offset 0x8000 --ramdisk_offset 0x1000000 --tags_offset 0x100 \
+      --dtb_offset 0x1f00000 --pagesize 4096 --os_version 14.0.0 --os_patch_level 2026-10 \
+      -o "$img/boot.img" || die "mkbootimg failed"
+    rm -rf "$img/vendor_boot"
+    printf '%s\n' "$DEV_CODENAME" > "$img/DEVICE"
     sha256sum "$img/boot.img"
     return 0
   fi
@@ -1352,6 +1386,8 @@ cmd_fastboot() {
   # the buttons instead (see device/$DEVICE/BRINGUP-M1.md).
   # android-v0 (enchilada): no slot-B install yet, so a crash here would
   # land on whatever the phone's other slot holds; use the buttons.
+  [[ $DEV_BOOT_METHOD != android-v2 ]] ||
+    die "fastboot refuses BOOT_METHOD=android-v2 (reach fastboot by the buttons; see device/$DEVICE/NOTES.md)"
   [[ $DEV_BOOT_METHOD != android-v0 ]] ||
     die "fastboot refuses BOOT_METHOD=android-v0 (RAM-only: reach fastboot by the buttons, see device/$DEVICE/NOTES.md)"
   [[ $DEV_BOOT_METHOD != qcom-abl ]] ||
@@ -1399,6 +1435,8 @@ cmd_flash() {
   # Refuse here; day-2 updates use push once that path is viable, and the
   # installer PR can reopen flash with the rest.
   # android-v0: RAM-only until a slot-B install has its §3.1 entry
+  [[ $DEV_BOOT_METHOD != android-v2 ]] ||
+    die "flash refuses BOOT_METHOD=android-v2 (flash by hand; see device/$DEVICE/NOTES.md)"
   [[ $DEV_BOOT_METHOD != android-v0 ]] ||
     die "flash refuses BOOT_METHOD=android-v0 (RAM-only: fastboot boot \$KERNEL_OUT/images/boot.img)"
   [[ $DEV_BOOT_METHOD != qcom-abl ]] ||
@@ -1463,6 +1501,8 @@ cmd_push() {
   # Same class of refusal as flash: boot_b is on sde here, and there is no
   # in-tree day-2 rewrite path for qcom-abl yet. Refuse before any phone I/O
   # (modules-push would otherwise rewrite the running root's modules).
+  [[ $DEV_BOOT_METHOD != android-v2 ]] ||
+    die "push refuses BOOT_METHOD=android-v2 (no update path yet; see device/$DEVICE/NOTES.md)"
   [[ $DEV_BOOT_METHOD != android-v0 ]] ||
     die "push refuses BOOT_METHOD=android-v0 (RAM-only: fastboot boot \$KERNEL_OUT/images/boot.img)"
   [[ $DEV_BOOT_METHOD != qcom-abl ]] ||
