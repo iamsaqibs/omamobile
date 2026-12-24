@@ -4,25 +4,44 @@
 
 One phone: an LE2120 (China model) on `LE2120_14.0.0.1901(CN01)`, ColorOS 14, bootloader unlocked. Kernel: [LuCiLuna/oneplus9pro-arch](https://github.com/LuCiLuna/oneplus9pro-arch) (GPL-2.0) at the commit `tools/lemonadep-kernel` pins, not linux-omamobile.
 
+## 2026-12-25: installed on `boot_a`, hardware pass
+
+`boot_a` flashed on 2026-12-24 with the header-v2 `boot.img` built without `CMDLINE_EXTRA`; root on `userdata`. "Seen" means read from the running phone. Nobody has yet judged the screen, the sound or the camera picture by eye or ear.
+
+| Block | Seen on the phone | Not tried |
+| --- | --- | --- |
+| Boot | kernel `7.4.0-omamobile-lemonadep+` from flash; one autologin, no failed units | cold boot with the cable out |
+| Storage | ext4 root on `userdata`; only `userdata` writable | |
+| Display | 1440x3216 and 1080x2412 at 120, 90 and 60 Hz, vsync counts match each, no underruns; rotations; DPMS off and on; brightness | how it looks |
+| GPU, touch | Hyprland on freedreno `FD660`; PIN typed on the lock screen | |
+| Wi-Fi | connects with the address the modem holds; ping | |
+| Bluetooth | powered with the modem's address; a scan found devices | pairing, audio |
+| NFC | `neard` started: `nfc0` powered and polling | reading a tag |
+| Modem | one stable modem with two SIM cards, registered while roaming, only 2G (EDGE) seen; 2G, 3G and 4G allowed | calls, SMS, mobile data, 5G, eSIM |
+| GNSS | NMEA, up to 4 satellites with signal indoors | a position fix, GeoClue, apps |
+| Sensors | accelerometer, light, proximity and compass through `ssccli` and `iio-sensor-proxy` | turning the phone, covering the sensor; no gyroscope is exposed |
+| Speakers, mics | both speakers (left is the top one) through the limiter, measured with the mics; both mics; earpiece as the card profile `HiFi (Earpiece, Headphones, Mic)` | call audio, USB-C headphones |
+| Haptics | `feedbackd`'s effects accepted by the driver | feeling it |
+| Torch | lights (the back cameras see it); the quick-settings tile turns it on and off with the `white:flash` fallback in `omamobile-shell` 0.2.190 | the tile by finger |
+| Cameras | all five capture at about 30 fps; colour frames from `imx789` (main), `imx766`, `imx471` (front) and `ov08a10`; `gc02m1b` (mono) raw only. The Camera app finds all five and streams the main one | picture quality, focus, photos from the app; there are no tuning files |
+| Battery | gauge reads; charging over USB | wireless charging |
+| Buttons | power, volume and alert-slider input devices exist | pressing them |
+| Suspend | turned off (`packages/omamobile-device-lemonadep/no-suspend.conf`) | |
+| Fingerprint | no | |
+
+Needs, beyond the device package: `packages/modemmanager` (two SIMs, GPS), `packages/libcamera` 0.7.2-4.24 (the sensors' gain models; without them every frame is black) and `packages/omamobile-shell` 0.2.190 (the torch tile). The first two were built on the phone with `makepkg`, and the tile's change was applied by hand to the installed shell; none was built with `tools/build-packages`.
+
+Open problems:
+
+- **Compositor crash, seen once.** Turning the screen on with `hyprctl` dpms killed Hyprland, which came back in safe mode (no config, no shell) until the next boot. No core dump or signal record; eight more off/on cycles under `strace`, some locked, did not repeat it.
+- **Login loop, seen once** on the first boot of the installed system: the first autologin session died and every later try failed with `sddm-helper exited with 5`, more than 3000 times, until `sddm` was restarted by hand. Why the first one died is not known. The device package now turns on `omamobile-sddm-guard`, which restarts `sddm` when that happens; the guard has not had to act on this phone.
+- **A camera sensor timed out at boot, once** (`ov08a10`, I2C error -110), and no camera appeared at all. Probing it again by hand brought all five back; `omamobile-lemonadep-cameras` now does that at boot.
+- **Earpiece:** the first sound right after switching to the earpiece profile also came from the bottom speaker.
+- **Slot not marked successful**, see [Persistent install](#persistent-install).
+
 ## 2026-12-24: first boot of Omarchy, from a RAM-booted image
 
-`fastboot boot` of a header-v2 `boot.img`, root on `userdata`. Stock `boot_a` was not written.
-
-| Block | Seen on the phone |
-| --- | --- |
-| Boot, USB | kernel `7.4.0-omamobile-lemonadep+`; USB network and serial; SSH |
-| Storage | ext4 root on `userdata`, grown to 218 GB; the guard leaves only `userdata` writable |
-| Display | msm DSI panel, 1440x3216 at 120 Hz, scale 3 |
-| GPU | Hyprland renders on freedreno, `FD660` (Arch Linux ARM's Mesa 26.3.3) |
-| Touch | PIN typed on the lock screen; Omarchy home screen |
-| Wi-Fi | ath11k (QCA6490, hw2.1) connected by the owner; ping and HTTPS over it pass, time syncs |
-| Bluetooth | `hci0` exists; **not scanned or paired** |
-| Audio | ALSA card registers; **no sound tested** (no UCM profile) |
-| DSPs | adsp, cdsp, slpi up; the modem is not started |
-| Battery | gauge reads capacity and temperature; charging over USB |
-| Firewall | `ufw` enabled by hand on the running phone; a new SSH connection over USB still got in |
-
-Not tested: cameras, sensors, haptics, GNSS, NFC, modem (calls, SMS, data), buttons. Suspend is turned off (`packages/omamobile-device-lemonadep/no-suspend.conf`). There is **no persistent install**: any restart boots the stock `boot_a`, and ColorOS then finds a `userdata` it can't read and offers to wipe it.
+`fastboot boot` of the same image format, `boot_a` untouched: USB network and SSH, the msm panel, freedreno, touch, Wi-Fi and the battery gauge worked first time; the root filesystem was 218 GB.
 
 ## Build and boot
 
@@ -49,7 +68,8 @@ tools/lemonadep-host tools/build-packages --local lemonadep --import "$PWD/out/l
 R=out/lemonadep/repo/aarch64; pin=$(grep -E '^[0-9a-f]{64} .*/aquamarine-' rootfs/packages.pinned)
 rm -f "$R"/aquamarine-*
 curl -fsSL -o "$R/${pin##*/}" "${pin#* }" && echo "${pin%% *}  $R/${pin##*/}" | shasum -a 256 -c
-tools/lemonadep-host tools/build-packages --local lemonadep packages/omamobile-device-lemonadep
+tools/lemonadep-host tools/build-packages --local lemonadep packages/modemmanager packages/libcamera \
+  packages/omamobile-shell packages/omamobile-device-lemonadep   # libcamera is very slow under emulation; see the note above
 tools/lemonadep-host tools/build-rootfs --local lemonadep --allow-missing "mesa vulkan-panfrost" --keep-raw
 PHONE_USER=me PHONE_PIN=123456 tools/lemonadep-provision IMAGE.img FIRMWARE private.img
 img2simg private.img private.simg                      # Debian: android-sdk-libsparse-utils
@@ -65,29 +85,31 @@ After the first boot, `pacman` refuses the image's `[omamobile]` index until you
 ## Things that cost time
 
 - **Flash a sparse image.** fastboot 37.0.3 fails on the raw 12 GB file (`Failed reading from userdata`): for a raw image it splits itself, it reads the whole file into memory to move an AVB footer.
-- **Don't run `reboot-to bootloader`.** This ABL ignores it. Reach fastboot with `adb reboot bootloader` from Android, or hold Volume Up + Volume Down with Power.
+- **Reaching fastboot.** From the installed system `systemctl reboot --reboot-argument=bootloader` works. `reboot-to bootloader` was ignored on the first RAM boot. From Android, `adb reboot bootloader`; by hand, hold Volume Up + Volume Down with Power.
 - **Never `--set-active=b`.** Slot B is marked unbootable on the tested phone. Work only on slot A.
 - **`vendor_boot`'s DTB must be in the image.** ABL refuses it otherwise; the kernel ignores the blob and uses its built-in tree. The custom `dtbo` is refused too.
 - **A host-mounted image didn't grow.** The phone's clock reads 1970 in the initramfs, so `resize2fs` saw a mount time newer than the last check. `tools/lemonadep-provision` clears the mount time. Not yet tried on a fresh flash: the phone above was grown by hand with `resize2fs /dev/sda20`.
 - **`aquamarine` 0.16.0-1 no longer installs** (built for `libdisplay-info.so=3`): the pin moved to `-2`.
+- **The modem partitions are only read.** `rmtfs` runs with `-r`, and its drop-in refuses to start unless `modemst1`, `modemst2`, `fsg` and `fsc` are read-only at the block level. So what the modem writes, the lifted GPS engine lock included, should not outlive a reboot (not checked).
+- **GPS answered `GeneralError`** until ModemManager registered as the engine's master client and then lifted the engine lock Android had left (session status 7).
+- **Mic capture was noise** at the default 24-bit format; the sound card needs 16-bit (`51-lemonadep-s16.conf`).
+- **Two SIM cards made ModemManager re-probe the modem forever** (`packages/modemmanager` `0001`).
+- **The CMA pool is 32 MB,** too small for camera buffers: only the `system` DMA heap is open to the `video` group.
 - Two of Omarchy's `hardware/qualcomm` steps fail at first boot (`dtb-uki`, `firmware`): they are for Windows-on-ARM laptops and need a package index the phone doesn't trust yet.
 
 ## Back to stock
 
 ```sh
-fastboot flash boot_a STOCK/boot.img   # only if boot_a was ever flashed
+fastboot flash boot_a STOCK/boot.img
 fastboot erase userdata                # ColorOS formats it on the next boot
 fastboot reboot
 ```
 
-## Before a persistent install
+## Persistent install
 
-Flashing `boot_a` is a `CONTRIBUTING.md` §3.1 event and **has not been done**.
+Done on the tested phone on 2026-12-24, with the owner's consent: `fastboot flash boot_a boot.img`, no `vbmeta` write. To repeat it, build the image with `VENDOR_BOOT=STOCK/vendor_boot.img tools/lemonadep-boot` and no `CMDLINE_EXTRA` (`panic=10`; `INITRAMFS_USB_RECOVERY=no` is in `device.conf`).
 
-- Image: `VENDOR_BOOT=STOCK/vendor_boot.img tools/lemonadep-boot` with no `CMDLINE_EXTRA` (`panic=10`; `INITRAMFS_USB_RECOVERY=no` is in `device.conf`). Built, not booted.
-- No `vbmeta` write is planned: the RAM-booted image needed none.
-- Slot flags before any flash (GPT attributes, read-only): `boot_a` successful=1 retry=6, `boot_b` unbootable=1.
-- A fastboot flash of a boot partition clears `slot-successful` on Qualcomm A/B phones (`CONTRIBUTING.md` §3.1), and the bootloader gives up on an unmarked slot when its retries run out. So: check `fastboot getvar slot-successful:a` right after the flash, and the retry count on later boots. Marking the slot from Linux means writing the GPT on `sde`, which the guard keeps read-only: that write needs its own §3.1 decision.
+**The slot is not marked successful.** Flashing cleared the flag, nothing on the phone sets it, and `boot_b` is unbootable. Each boot uses one of `boot_a`'s tries (7 after `fastboot --set-active=a`), so after about six more boots without that command the bootloader is expected to give up on the slot. Run `fastboot --set-active=a` to refill. Marking the slot from Linux means writing the GPT on `sde`, which the guard keeps read-only: that write needs its own `CONTRIBUTING.md` §3.1 entry and the owner's yes, and has not been done.
 
 ## Test suite
 
