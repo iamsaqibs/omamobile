@@ -132,9 +132,10 @@ tools/phone-ssh systemctl reboot
 
 `tests/all`, run test by test in `tools/lemonadep-host` on 2026-12-24: `boot-method`, `initramfs-steps`, `images-layout` pass with these changes. `kernel-pr-check`, `local-builds` and the felix, lynx and panther package tests fail the same way on a clean upstream checkout in that container. `kexec` failed once in the full run and passed alone, both clean and changed.
 
-On 2026-12-25, in the same container (no `cc`, `make`, `patch` or `dbus`):
+On 2026-12-25, rebased on upstream `5e3e8752`, in the same container (no `cc`, `make`, `patch` or `dbus`):
 
-- `tests/packages`: 565 ok and 40 not ok on this branch; 563 ok and the same 40 not ok lines on the upstream base (`456d8266`). `omamobile-device-lemonadep` passes.
-- `packages/omamobile-shell/test/all`, which stops at its first failing group: 142 ok and 2 not ok (`omamobile-setup-user`), the same on the base.
-- `tests/phone-smoke` and `tools/pr-check upstream/main` pass.
-- `tools/phone-smoke` on the phone: the one required check not ok is `boot` (slot `a`; the project's builds boot from `b`). Also not ok: new `dmesg` errors, and the compositor's unit failed on the first boot.
+- `tests/packages`: 567 ok and 40 not ok on this branch; 565 ok and the same 40 not ok lines on the upstream base. `omamobile-device-lemonadep` passes; `omamobile-shell` fails at `omamobile-setup-user` on both.
+- The tests that read device descriptors pass, except `local-builds`, which fails the same way on the base.
+- `tests/mark-slot-b` passes in the Arch build image; this container's `sfdisk` is too old and it skips.
+- `tools/pr-check upstream/main` passes.
+- `tools/phone-smoke` on the phone, with the packages built before the rebase: the one required check not ok is `boot` (slot `a`; the project's builds boot from `b`). Also not ok: new `dmesg` errors, and the compositor's unit failed on the first boot.
